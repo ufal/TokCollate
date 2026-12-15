@@ -113,26 +113,29 @@ class PointwiseMutualInformationMetric(TokCollateMultilingualMetric):
         if total_pairs == 0:
             return [0.0]
 
-        # Compute marginal probabilities
+        # Preserve the total over all pairs before applying the threshold.
+        counts = np.fromiter(
+            (
+                (count, vocab_src[src_tok], vocab_tgt[tgt_tok])
+                for (src_tok, tgt_tok), count in cooccurrence.items()
+                if count >= self.min_cooccurrence
+            ),
+            dtype=[("joint", np.float64), ("src", np.float64), ("tgt", np.float64)],
+        )
+        if counts.size == 0:
+            return [0.0]
+
         total_src = sum(vocab_src.values())
         total_tgt = sum(vocab_tgt.values())
+        if total_src == 0 or total_tgt == 0:
+            err_msg = "division by zero"
+            raise ZeroDivisionError(err_msg)
 
-        # Compute PMI for each pair
-        pmi_scores = []
-        for (src_tok, tgt_tok), count in cooccurrence.items():
-            if count < self.min_cooccurrence:
-                continue
+        p_src = counts["src"] / total_src
+        p_tgt = counts["tgt"] / total_tgt
+        valid = (p_src > 0) & (p_tgt > 0)
+        if not np.any(valid):
+            return [0.0]
 
-            # Joint probability
-            p_joint = count / total_pairs
-
-            # Marginal probabilities
-            p_src = vocab_src[src_tok] / total_src
-            p_tgt = vocab_tgt[tgt_tok] / total_tgt
-
-            # PMI = log(P(x,y) / (P(x) * P(y)))
-            if p_src > 0 and p_tgt > 0 and p_joint > 0:
-                pmi = np.log2(p_joint / (p_src * p_tgt))
-                pmi_scores.append(pmi)
-
-        return pmi_scores if pmi_scores else [0.0]
+        p_joint = counts["joint"][valid] / total_pairs
+        return np.log2(p_joint / (p_src[valid] * p_tgt[valid])).tolist()
