@@ -37,12 +37,8 @@ class PointwiseMutualInformationMetric(TokCollateMultilingualMetric):
         text_tgt = data.get_system_text(system_label=system_label, language=tgt_lang)
 
         # Get vocabularies for both languages
-        vocab_src = get_vocabulary(
-            data.get_system_text(system_label=system_label, language=src_lang), self.vocab_most_common
-        )
-        vocab_tgt = get_vocabulary(
-            data.get_system_text(system_label=system_label, language=tgt_lang), self.vocab_most_common
-        )
+        vocab_src = get_vocabulary(text_src, self.vocab_most_common)
+        vocab_tgt = get_vocabulary(text_tgt, self.vocab_most_common)
 
         # Compute PMI
         pmi_scores = self._compute_pmi(text_src, text_tgt, vocab_src, vocab_tgt)
@@ -54,19 +50,23 @@ class PointwiseMutualInformationMetric(TokCollateMultilingualMetric):
         """Compute PMI for all language pairs in a batched manner."""
         res = np.zeros((len(languages), len(languages)))
 
-        # Pre-compute vocabularies for all languages
+        # Prepare each distinct language once for reuse across all pairs.
         vocabs = {}
-        texts = {}
+        sentences = {}
         for lang in languages:
+            if lang in vocabs:
+                continue
             text = data.get_system_text(system_label=system_label, language=lang)
-            texts[lang] = text
             vocabs[lang] = get_vocabulary(text, self.vocab_most_common)
+            sentences[lang] = self._prepare_sentences(text, vocabs[lang])
 
         # PMI is symmetric; the zero-initialized diagonal remains unchanged.
         for i, src_lang in enumerate(languages):
             for j in range(i + 1, len(languages)):
                 tgt_lang = languages[j]
-                pmi_scores = self._compute_pmi(texts[src_lang], texts[tgt_lang], vocabs[src_lang], vocabs[tgt_lang])
+                pmi_scores = self._compute_pmi_prepared(
+                    sentences[src_lang], sentences[tgt_lang], vocabs[src_lang], vocabs[tgt_lang]
+                )
                 res[i, j] = res[j, i] = self._aggregate_scores(pmi_scores)
 
         return res
@@ -85,20 +85,30 @@ class PointwiseMutualInformationMetric(TokCollateMultilingualMetric):
         Returns:
             List of PMI scores for all token pairs with sufficient co-occurrence
         """
-        # Count co-occurrences
+        return self._compute_pmi_prepared(
+            self._prepare_sentences(text_src, vocab_src),
+            self._prepare_sentences(text_tgt, vocab_tgt),
+            vocab_src,
+            vocab_tgt,
+        )
+
+    @staticmethod
+    def _prepare_sentences(text: TextType, vocab: Counter) -> list[set[str]]:
+        """Keep the unique vocabulary tokens in each sentence."""
+        return [{tok for tok in sentence if tok in vocab} for sentence in text]
+
+    def _compute_pmi_prepared(
+        self, text_src: list[set[str]], text_tgt: list[set[str]], vocab_src: Counter, vocab_tgt: Counter
+    ) -> list[float]:
+        """Compute PMI from vocabulary-filtered, deduplicated sentences."""
         cooccurrence = defaultdict(int)
         total_pairs = 0
 
-        for src_sent, tgt_sent in zip(text_src, text_tgt, strict=False):
-            # Get unique tokens in each sentence to avoid counting duplicates within sentence
-            src_tokens = {tok for tok in src_sent if tok in vocab_src}
-            tgt_tokens = {tok for tok in tgt_sent if tok in vocab_tgt}
-
-            # Count co-occurrences
+        for src_tokens, tgt_tokens in zip(text_src, text_tgt, strict=False):
+            total_pairs += len(src_tokens) * len(tgt_tokens)
             for src_tok in src_tokens:
                 for tgt_tok in tgt_tokens:
                     cooccurrence[(src_tok, tgt_tok)] += 1
-                    total_pairs += 1
 
         if total_pairs == 0:
             return [0.0]
