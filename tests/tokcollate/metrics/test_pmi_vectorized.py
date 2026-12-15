@@ -72,6 +72,22 @@ def test_pmi_excludes_nonpositive_marginals():
     assert result == pytest.approx([math.log2(1 / 6)])
 
 
+def test_pmi_sparse_cooccurrence_counts_above_255():
+    """Use integer multiplication rather than Boolean or 8-bit counts."""
+    metric = PointwiseMutualInformationMetric(metric="pointwise_mutual_information", metric_label="large_count")
+    src = [["a", "a", "b"]] * 300
+    tgt = [["x", "x"]] * 300
+    vocab_src = Counter(a=600, b=300)
+    vocab_tgt = Counter(x=600)
+    src_matrix = metric._prepare_matrix(metric._prepare_sentences(src, vocab_src), vocab_src)
+    tgt_matrix = metric._prepare_matrix(metric._prepare_sentences(tgt, vocab_tgt), vocab_tgt)
+
+    np.testing.assert_array_equal((src_matrix.T @ tgt_matrix).toarray(), [[300], [300]])
+    assert sorted(metric._compute_pmi(src, tgt, vocab_src, vocab_tgt)) == pytest.approx(
+        sorted([math.log2(3 / 4), math.log2(3 / 2)])
+    )
+
+
 @pytest.mark.parametrize("minimum", [1, 2])
 def test_pmi_zero_total_vocabulary_preserves_existing_behavior(minimum):
     """A zero marginal total raises only if a pair survives the threshold."""

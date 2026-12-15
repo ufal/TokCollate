@@ -4,6 +4,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 
 from tokcollate.data import TokCollateData
 from tokcollate.metrics.pmi import PointwiseMutualInformationMetric
@@ -64,16 +65,24 @@ def test_pmi_batch_reuses_filtered_sentences(tmp_path, monkeypatch, minimum, agg
         if i != j
     }
     original_prepare = PointwiseMutualInformationMetric._prepare_sentences
+    original_matrix = PointwiseMutualInformationMetric._prepare_matrix
     prepared = []
+    matrices = []
 
     def count_prepare(text, vocab) -> list[set[str]]:
         prepared.append(text)
         return original_prepare(text, vocab)
 
+    def count_matrix(sentences, vocab) -> csr_matrix:
+        matrices.append(sentences)
+        return original_matrix(sentences, vocab)
+
     monkeypatch.setattr(PointwiseMutualInformationMetric, "_prepare_sentences", staticmethod(count_prepare))
+    monkeypatch.setattr(PointwiseMutualInformationMetric, "_prepare_matrix", staticmethod(count_matrix))
     result = metric.score_batched(data, "system", languages)
 
     assert len(prepared) == len(set(languages))
+    assert len(matrices) == len(set(languages))
     assert prepared[0] is data.get_system_text("system", "src")
     assert original_prepare(prepared[0], Counter({"a": 3, "b": 1})) == [{"a", "b"}, {"a"}, set()]
     for (i, j), score in expected.items():
