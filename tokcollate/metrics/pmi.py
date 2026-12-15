@@ -62,15 +62,12 @@ class PointwiseMutualInformationMetric(TokCollateMultilingualMetric):
             texts[lang] = text
             vocabs[lang] = get_vocabulary(text, self.vocab_most_common)
 
-        # Compute PMI for each language pair
+        # PMI is symmetric; the zero-initialized diagonal remains unchanged.
         for i, src_lang in enumerate(languages):
-            for j, tgt_lang in enumerate(languages):
-                if i == j:
-                    # PMI with itself doesn't make much sense, set to 0
-                    res[i, j] = 0.0
-                else:
-                    pmi_scores = self._compute_pmi(texts[src_lang], texts[tgt_lang], vocabs[src_lang], vocabs[tgt_lang])
-                    res[i, j] = self._aggregate_scores(pmi_scores)
+            for j in range(i + 1, len(languages)):
+                tgt_lang = languages[j]
+                pmi_scores = self._compute_pmi(texts[src_lang], texts[tgt_lang], vocabs[src_lang], vocabs[tgt_lang])
+                res[i, j] = res[j, i] = self._aggregate_scores(pmi_scores)
 
         return res
 
