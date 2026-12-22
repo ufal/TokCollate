@@ -5,10 +5,61 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 
-from scripts.benchmark_pmi_sparse import incidence_matrix, sparse_pmi
 from tokcollate.metrics.pmi import PointwiseMutualInformationMetric
 from tokcollate.utils import get_vocabulary
+
+
+def incidence_matrix(sentences: list[set[str]], vocab: Counter) -> csr_matrix:
+    """Build an integer sentence-by-token matrix from deduplicated sentences."""
+    token_ids = {token: index for index, token in enumerate(vocab)}
+    indptr = np.empty(len(sentences) + 1, dtype=np.int64)
+    indptr[0] = 0
+    indices = []
+    for row, sentence in enumerate(sentences):
+        indices.extend(token_ids[token] for token in sentence)
+        indptr[row + 1] = len(indices)
+    return csr_matrix(
+        (np.ones(len(indices), dtype=np.int64), np.asarray(indices, dtype=np.int64), indptr),
+        shape=(len(sentences), len(vocab)),
+    )
+
+
+def sparse_pmi(
+    metric: PointwiseMutualInformationMetric,
+    text_src: list[list[str]],
+    text_tgt: list[list[str]],
+    vocab_src: Counter,
+    vocab_tgt: Counter,
+) -> list[float]:
+    """Prototype current PMI with sparse sentence-token matrices."""
+    n_sentences = min(len(text_src), len(text_tgt))
+    src = metric._prepare_sentences(text_src[:n_sentences], vocab_src)
+    tgt = metric._prepare_sentences(text_tgt[:n_sentences], vocab_tgt)
+    joint = (incidence_matrix(src, vocab_src).T @ incidence_matrix(tgt, vocab_tgt)).tocoo()
+    total_pairs = int(joint.data.sum(dtype=np.int64))
+    if total_pairs == 0:
+        return [0.0]
+
+    keep = joint.data >= metric.min_cooccurrence
+    if not np.any(keep):
+        return [0.0]
+    total_src = sum(vocab_src.values())
+    total_tgt = sum(vocab_tgt.values())
+    if total_src == 0 or total_tgt == 0:
+        err_msg = "division by zero"
+        raise ZeroDivisionError(err_msg)
+
+    src_counts = np.fromiter(vocab_src.values(), dtype=np.float64)
+    tgt_counts = np.fromiter(vocab_tgt.values(), dtype=np.float64)
+    p_src = src_counts[joint.row[keep]] / total_src
+    p_tgt = tgt_counts[joint.col[keep]] / total_tgt
+    valid = (p_src > 0) & (p_tgt > 0)
+    if not np.any(valid):
+        return [0.0]
+    p_joint = joint.data[keep][valid] / total_pairs
+    return np.log2(p_joint / (p_src[valid] * p_tgt[valid])).tolist()
 
 
 @pytest.mark.parametrize("minimum", [1, 2, 5, 1000])
