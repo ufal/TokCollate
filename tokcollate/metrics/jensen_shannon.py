@@ -6,6 +6,8 @@ from tokcollate.data import TokCollateData
 from tokcollate.metrics import TokCollateMultilingualMetric, register_metric
 from tokcollate.utils import get_unigram_distribution, get_vocabulary
 
+_LANGUAGE_BLOCK_SIZE = 8
+
 
 @register_metric("jensen_shannon_divergence")
 @define(kw_only=True)
@@ -31,6 +33,7 @@ class JensenShannonDivergenceMetric(TokCollateMultilingualMetric):
         return jensenshannon(unigram_probs_src, unigram_probs_tgt)
 
     def score_batched(self, data: TokCollateData, system_label: str, languages: list[str]) -> np.ndarray:
+        """Compute pairwise distances without allocating a vocabulary-by-languages-squared array."""
         text_all = data.get_system_text(system_label=system_label)
         vocab = get_vocabulary(text_all, self.vocab_most_common)
         unigram_probs = np.stack(
@@ -40,4 +43,13 @@ class JensenShannonDivergenceMetric(TokCollateMultilingualMetric):
             ],
             axis=1,
         )
-        return jensenshannon(unigram_probs.reshape(-1, len(languages), 1), unigram_probs.reshape(-1, 1, len(languages)))
+        result = np.empty((len(languages), len(languages)))
+        for i in range(0, len(languages), _LANGUAGE_BLOCK_SIZE):
+            src = unigram_probs[:, i : i + _LANGUAGE_BLOCK_SIZE]
+            for j in range(i, len(languages), _LANGUAGE_BLOCK_SIZE):
+                tgt = unigram_probs[:, j : j + _LANGUAGE_BLOCK_SIZE]
+                distances = jensenshannon(src[:, :, None], tgt[:, None, :])
+                result[i : i + src.shape[1], j : j + tgt.shape[1]] = distances
+                if i != j:
+                    result[j : j + tgt.shape[1], i : i + src.shape[1]] = distances.T
+        return result
